@@ -809,10 +809,15 @@ git commit -m "feat: 实现保存合成图片功能"
 **文件：**
 - 修改：`graytorgb/gui.py`
 
+**技术说明：** tkinterdnd2 的 `<<DragInit>>` 返回值不会传递到 `<<Drop>>` 事件。解决方案是使用类级别变量存储拖拽源信息。
+
 - [ ] **步骤 1：添加槽位间拖拽互换**
 
 ```python
 # graytorgb/gui.py (修改 ChannelSlot 类)
+
+# 模块级别变量，存储当前拖拽的源槽位
+_drag_source_slot = None
 
 class ChannelSlot(ttk.LabelFrame):
     """单个通道槽位控件"""
@@ -834,30 +839,40 @@ class ChannelSlot(ttk.LabelFrame):
         self.preview_label.drop_target_register('*')
         self.preview_label.dnd_bind('<<Drop>>', self._on_drop)
 
-        # 作为拖拽源
-        self.preview_label.drag_source_register(1, '*')
+        # 作为拖拽源 - 使用自定义数据类型标识槽位拖拽
+        self.preview_label.drag_source_register(1, 'text/plain')
         self.preview_label.dnd_bind('<<DragInit>>', self._on_drag_init)
+        self.preview_label.dnd_bind('<<DragEnd>>', self._on_drag_end)
 
     def _on_drag_init(self, event):
-        """开始拖拽时返回数据"""
+        """开始拖拽时记录源槽位"""
+        global _drag_source_slot
         if self.image_path:
-            return (self.channel, self.image_path, self.image)
+            _drag_source_slot = self.channel
+            # 返回槽位标识，用于区分槽位拖拽和文件拖拽
+            return ('text/plain', f'SLOT:{self.channel}')
         return None
+
+    def _on_drag_end(self, event):
+        """拖拽结束时清理"""
+        global _drag_source_slot
+        _drag_source_slot = None
 
     def _on_drop(self, event):
         """处理拖拽放下事件"""
-        # 检查是否是槽位互换
-        if hasattr(event, 'source') and isinstance(event.source, tuple):
-            source_channel, source_path, source_image = event.source
+        global _drag_source_slot
+
+        # 检查是否是槽位互换（通过模块变量判断）
+        if _drag_source_slot and _drag_source_slot != self.channel:
             if self.on_slot_swap_callback:
-                self.on_slot_swap_callback(source_channel, self.channel)
-                return
+                self.on_slot_swap_callback(_drag_source_slot, self.channel)
+            return
 
         # 普通文件拖拽
         if self.on_drop_callback:
             self.on_drop_callback(self.channel, event.data)
 
-    # ... 其余方法保持不变 ...
+    # ... set_image 和 clear 方法保持不变 ...
 ```
 
 - [ ] **步骤 2：添加右键清空菜单**
@@ -866,7 +881,8 @@ class ChannelSlot(ttk.LabelFrame):
 # graytorgb/gui.py (修改 ChannelSlot 类)
 
 class ChannelSlot(ttk.LabelFrame):
-    # ... __init__ 中添加 ...
+    def __init__(self, parent, channel_name: str, on_drop_callback=None, on_slot_swap_callback=None):
+        # ... 前面的代码 ...
 
         # 右键菜单
         self.context_menu = tk.Menu(self, tearoff=0)
@@ -886,8 +902,12 @@ class ChannelSlot(ttk.LabelFrame):
 # graytorgb/gui.py (修改 GrayToRGBApp 类)
 
 def _setup_ui(self):
-    # ...
-    # 创建槽位时传入互换回调
+    # ... 标题等代码 ...
+
+    # 通道槽位区 - 创建槽位时传入回调
+    slots_frame = ttk.Frame(self.root)
+    slots_frame.pack(fill='x', padx=20, pady=10)
+
     for ch in ['R', 'G', 'B']:
         self.slots[ch] = ChannelSlot(
             slots_frame,
@@ -896,7 +916,8 @@ def _setup_ui(self):
             on_slot_swap_callback=self._on_slot_swap
         )
         self.slots[ch].pack(side='left', padx=10, expand=True)
-    # ...
+
+    # ... 预览区和按钮区代码 ...
 
 def _on_slot_swap(self, source_channel: str, target_channel: str):
     """交换两个槽位的图片"""
@@ -942,7 +963,203 @@ git commit -m "feat: 实现槽位互换和右键清空功能"
 
 ---
 
-### 任务 10：集成测试和打包
+### 任务 10：GUI - 批量处理功能
+
+**文件：**
+- 修改：`graytorgb/gui.py`
+
+**需求说明：**
+- 支持同时拖入多张图片，自动按顺序分配到 R、G、B 槽位
+- 显示分组列表，每组可独立调整通道分配
+- 支持一键导出所有组
+
+- [ ] **步骤 1：修改拖拽处理支持多文件**
+
+```python
+# graytorgb/gui.py (修改 _on_image_drop 方法)
+
+def _on_image_drop(self, channel: str, file_path: str):
+    """处理图片拖拽"""
+    # 清理路径（tkinterdnd2 可能返回多个文件，用空格分隔）
+    file_path = file_path.strip('{}')
+
+    # 检查是否是多文件（tkinterdnd2 用换行分隔多文件）
+    paths = file_path.split('\n') if '\n' in file_path else [file_path]
+
+    # 过滤有效图片文件
+    valid_paths = []
+    for p in paths:
+        p = p.strip()
+        if not p:
+            continue
+        ext = os.path.splitext(p)[1].lower()
+        if ext in {'.png', '.jpg', '.jpeg', '.bmp'}:
+            valid_paths.append(p)
+
+    if not valid_paths:
+        return
+
+    # 单文件：放到指定槽位
+    if len(valid_paths) == 1:
+        img = load_image(valid_paths[0])
+        if img:
+            self.slots[channel].set_image(valid_paths[0], img)
+            self._update_preview()
+
+    # 多文件：按顺序分配到 R、G、B
+    elif len(valid_paths) >= 3:
+        self._handle_multiple_files(valid_paths)
+
+def _handle_multiple_files(self, paths: list):
+    """处理多文件拖入"""
+    # 清空现有槽位
+    for slot in self.slots.values():
+        slot.clear()
+
+    # 按 3 张一组处理
+    self.groups = []
+    for i in range(0, len(paths), 3):
+        group_paths = paths[i:i+3]
+        if len(group_paths) == 3:
+            self.groups.append(group_paths)
+
+    # 加载第一组到槽位
+    if self.groups:
+        self._load_group(0)
+
+    # 更新界面显示分组导航
+    self._update_group_navigation()
+    self._update_preview()
+```
+
+- [ ] **步骤 2：添加分组导航界面**
+
+```python
+# graytorgb/gui.py (修改 _setup_ui 方法)
+
+def _setup_ui(self):
+    """设置界面"""
+    # 标题
+    title = ttk.Label(self.root, text="通道分配（直接拖拽图片到目标通道）", font=('', 12))
+    title.pack(pady=10)
+
+    # 分组导航区（初始隐藏）
+    self.group_frame = ttk.Frame(self.root)
+    self.group_label = ttk.Label(self.group_frame, text="")
+    self.group_label.pack(side='left', padx=5)
+
+    self.prev_btn = ttk.Button(self.group_frame, text="上一组", command=self._prev_group, width=8)
+    self.prev_btn.pack(side='left', padx=5)
+
+    self.next_btn = ttk.Button(self.group_frame, text="下一组", command=self._next_group, width=8)
+    self.next_btn.pack(side='left', padx=5)
+
+    self.export_all_btn = ttk.Button(self.group_frame, text="导出全部", command=self._export_all, width=10)
+    self.export_all_btn.pack(side='left', padx=5)
+
+    # 通道槽位区
+    slots_frame = ttk.Frame(self.root)
+    slots_frame.pack(fill='x', padx=20, pady=10)
+
+    # ... 其余代码 ...
+
+    # 初始化状态
+    self.groups = []
+    self.current_group_idx = 0
+
+def _update_group_navigation(self):
+    """更新分组导航显示"""
+    if len(self.groups) > 1:
+        self.group_frame.pack(fill='x', padx=20, pady=5)
+        self.group_label.configure(text=f"分组 {self.current_group_idx + 1}/{len(self.groups)}")
+        self.prev_btn.configure(state='normal' if self.current_group_idx > 0 else 'disabled')
+        self.next_btn.configure(state='normal' if self.current_group_idx < len(self.groups) - 1 else 'disabled')
+    else:
+        self.group_frame.pack_forget()
+
+def _load_group(self, idx: int):
+    """加载指定分组"""
+    self.current_group_idx = idx
+    paths = self.groups[idx]
+
+    for i, ch in enumerate(['R', 'G', 'B']):
+        img = load_image(paths[i])
+        if img:
+            self.slots[ch].set_image(paths[i], img)
+
+    self._update_group_navigation()
+
+def _prev_group(self):
+    """上一组"""
+    if self.current_group_idx > 0:
+        self._load_group(self.current_group_idx - 1)
+        self._update_preview()
+
+def _next_group(self):
+    """下一组"""
+    if self.current_group_idx < len(self.groups) - 1:
+        self._load_group(self.current_group_idx + 1)
+        self._update_preview()
+```
+
+- [ ] **步骤 3：实现批量导出**
+
+```python
+# graytorgb/gui.py (添加方法)
+
+def _export_all(self):
+    """导出所有分组"""
+    if not self.groups:
+        return
+
+    # 选择保存目录
+    from tkinter import filedialog
+    save_dir = filedialog.askdirectory(title="选择保存目录")
+    if not save_dir:
+        return
+
+    # 导出每个分组
+    for i, group_paths in enumerate(self.groups):
+        images = [load_image(p) for p in group_paths]
+
+        # 校验尺寸
+        is_valid, _ = validate_dimensions(images)
+        if not is_valid:
+            continue
+
+        # 合成
+        combined = combine_channels(images[0], images[1], images[2])
+
+        # 保存
+        filename = f"combined_group{i+1}.png"
+        save_path = os.path.join(save_dir, filename)
+        combined.save(save_path, 'PNG')
+
+    messagebox.showinfo('导出完成', f'已导出 {len(self.groups)} 张图片到：{save_dir}')
+```
+
+- [ ] **步骤 4：测试批量处理**
+
+```bash
+cd graytorgb && python main.py
+```
+
+手动测试：
+1. 一次性拖入 6 张图片
+2. 验证分组导航显示
+3. 切换分组查看
+4. 点击"导出全部"，验证文件生成
+
+- [ ] **步骤 5：Commit**
+
+```bash
+git add graytorgb/
+git commit -m "feat: 实现批量处理和导出功能"
+```
+
+---
+
+### 任务 11：集成测试和打包
 
 **文件：**
 - 运行所有测试
@@ -995,4 +1212,6 @@ git commit -m "chore: 完成打包配置和集成测试"
 - [ ] 右键清空功能正常
 - [ ] 合成预览正确显示
 - [ ] 保存对话框正常工作
+- [ ] 批量处理多张图片正常工作
+- [ ] 分组导航和一键导出功能正常
 - [ ] 打包后的 exe 可独立运行
