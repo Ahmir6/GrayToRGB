@@ -669,13 +669,129 @@ GitHub Releases 中的 `GrayToRGB.exe`
 
 仍可能残留但不影响使用的目录：
 
-- `E:\myproject\RGB\dist`
 - `E:\myproject\RGB\.tmp_pytest`
 - `E:\myproject\RGB\pytest-cache-files-0kzk8trv`
 - `E:\myproject\RGB\pytest-cache-files-5eaf8rg0`
 - `E:\myproject\RGB\pytest-cache-files-v2ht647o`
 
 这些目录是构建残留、权限异常或历史缓存残留，已加入忽略规则，不影响源码仓库与后续发布。
+
+---
+
+## GitHub 开源整理状态
+
+当前源码仓库已经按“更适合 GitHub 开源”的方式做过一轮整理。
+
+### 当前仓库门面文件
+
+根目录已具备这些对外入口：
+
+- `README.md`
+- `LICENSE`
+- `CHANGELOG.md`
+- `requirements.txt`
+- `requirements-dev.txt`
+- `docs/`
+
+### 当前依赖拆分
+
+- `requirements.txt`
+  - 仅保留运行时依赖
+  - 当前包括：
+    - `Pillow`
+    - `tkinterdnd2`
+- `requirements-dev.txt`
+  - 存放开发与发布依赖
+  - 当前包括：
+    - `pytest`
+    - `pyinstaller`
+
+### 当前发布策略
+
+- GitHub 仓库：仅放源码、文档、配置
+- GitHub Releases：放打包后的 `GrayToRGB.exe`
+- 不再建议把 `.exe` 直接提交到源码仓库
+
+### 已完成的仓库卫生清理
+
+本轮已确认清理过：
+
+- `.claude`
+- `build`
+- `dist`
+- 根目录历史 `GrayToRGB.exe`
+- `graytorgb/vendor`
+- 大部分 `__pycache__`
+- 测试临时目录
+
+### 当前仍可能看到的非源码残留
+
+以下目录如果仍存在，属于历史权限异常缓存，不属于项目源码：
+
+- `E:\myproject\RGB\.tmp_pytest`
+- `E:\myproject\RGB\pytest-cache-files-0kzk8trv`
+- `E:\myproject\RGB\pytest-cache-files-5eaf8rg0`
+- `E:\myproject\RGB\pytest-cache-files-v2ht647o`
+
+它们已经被忽略，不影响源码仓库提交。
+
+---
+
+## 当前独立发布版
+
+为避免把打包成品与源码仓库混放，当前最新发布版单独存放在源码目录外。
+
+### 独立发布目录
+
+```text
+E:\myproject\GrayToRGB_release
+```
+
+当前目录内容：
+
+- `GrayToRGB.exe`
+- `GrayToRGB_release.zip`
+- `README.txt`
+
+说明：
+
+- `GrayToRGB.exe`
+  - 当前源码重新打包后的最新成品
+- `GrayToRGB_release.zip`
+  - 便于直接上传到 GitHub Release 的压缩包
+- `README.txt`
+  - 简短说明该目录是独立发布目录，不是源码仓库
+
+### 当前推荐发布方式
+
+1. 在 `E:\myproject\RGB` 中维护源码
+2. 需要发版时，重新运行：
+
+```powershell
+pyinstaller --clean .\graytorgb\GrayToRGB.spec
+```
+
+3. 将生成的 exe 拷贝到：
+
+```text
+E:\myproject\GrayToRGB_release
+```
+
+4. 上传：
+   - `GrayToRGB.exe`
+   - 或 `GrayToRGB_release.zip`
+
+到 GitHub Releases
+
+### 当前发布版验证状态
+
+最近一次独立发布版已确认：
+
+- `pytest` 通过
+- `compileall` 通过
+- 独立发布目录中的 exe 启动冒烟通过
+- 启动结果：
+  - `RUNNING`
 
 ---
 

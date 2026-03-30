@@ -88,6 +88,30 @@ class ImageAsset:
         return self.image.mode in {"RGB", "RGBA", "CMYK", "HSV", "LAB", "YCbCr", "P"}
 
 
+def normalize_mousewheel_delta(event) -> int:
+    """Normalize cross-platform mousewheel events to Tk scroll steps."""
+
+    delta = getattr(event, "delta", 0)
+    if delta:
+        step_count = max(1, abs(int(delta)) // 120)
+        return -step_count if delta > 0 else step_count
+
+    button_num = getattr(event, "num", None)
+    if button_num == 4:
+        return -1
+    if button_num == 5:
+        return 1
+    return 0
+
+
+def should_scroll_pool(scroll_region, viewport_height: int) -> bool:
+    """Return whether the pool content exceeds the visible canvas height."""
+
+    if not scroll_region or viewport_height <= 0:
+        return False
+    return (scroll_region[3] - scroll_region[1]) > viewport_height
+
+
 class ChannelSlot(ttk.LabelFrame):
     """Single RGB channel slot with drag/drop and context menu support."""
 
@@ -323,6 +347,7 @@ class GrayToRGBApp:
         self.selected_asset_var = tk.StringVar(value="当前未选中素材")
         self.theme_mode = "light"
         self.theme_button_var = tk.StringVar()
+        self._pool_mousewheel_active = False
         self.ao_radius_var = tk.IntVar(value=18)
         self.ao_strength_var = tk.DoubleVar(value=1.6)
         self.ao_invert_var = tk.BooleanVar(value=False)
@@ -447,6 +472,7 @@ class GrayToRGBApp:
 
         pool_frame = ttk.LabelFrame(right_panel, text="已导入素材", padding=8, style="Card.TLabelframe")
         pool_frame.grid(row=1, column=0, sticky="nsew", pady=(12, 12))
+        self.pool_frame = pool_frame
         pool_frame.columnconfigure(0, weight=1)
         pool_frame.rowconfigure(0, weight=1)
 
@@ -462,6 +488,9 @@ class GrayToRGBApp:
         self._bind_pool_drop_target(pool_frame)
         self._bind_pool_drop_target(self.pool_canvas)
         self._bind_pool_drop_target(self.pool_inner)
+        self._bind_pool_mousewheel_scope(pool_frame)
+        self._bind_pool_mousewheel_scope(self.pool_canvas)
+        self._bind_pool_mousewheel_scope(self.pool_inner)
 
         ao_frame = ttk.LabelFrame(right_panel, text="AO 生成", padding=12, style="Card.TLabelframe")
         ao_frame.grid(row=2, column=0, sticky="ew")
@@ -523,6 +552,55 @@ class GrayToRGBApp:
     def _bind_pool_drop_target(self, widget: tk.Misc) -> None:
         widget.drop_target_register("DND_Files")
         widget.dnd_bind("<<Drop>>", self._on_pool_drop)
+
+    def _bind_pool_mousewheel_scope(self, widget: tk.Misc) -> None:
+        widget.bind("<Enter>", self._activate_pool_mousewheel, add="+")
+        widget.bind("<Leave>", self._defer_pool_mousewheel_release, add="+")
+
+    def _activate_pool_mousewheel(self, _event=None) -> None:
+        if self._pool_mousewheel_active:
+            return
+        self.root.bind_all("<MouseWheel>", self._on_pool_mousewheel, add="+")
+        self.root.bind_all("<Button-4>", self._on_pool_mousewheel, add="+")
+        self.root.bind_all("<Button-5>", self._on_pool_mousewheel, add="+")
+        self._pool_mousewheel_active = True
+
+    def _defer_pool_mousewheel_release(self, _event=None) -> None:
+        self.root.after_idle(self._release_pool_mousewheel_if_needed)
+
+    def _release_pool_mousewheel_if_needed(self) -> None:
+        if not self._pool_mousewheel_active:
+            return
+        hovered_widget = self.root.winfo_containing(self.root.winfo_pointerx(), self.root.winfo_pointery())
+        if self._is_pool_widget(hovered_widget):
+            return
+        self.root.unbind_all("<MouseWheel>")
+        self.root.unbind_all("<Button-4>")
+        self.root.unbind_all("<Button-5>")
+        self._pool_mousewheel_active = False
+
+    def _is_pool_widget(self, widget: tk.Misc | None) -> bool:
+        current = widget
+        while current is not None:
+            if current == self.pool_frame:
+                return True
+            current = getattr(current, "master", None)
+        return False
+
+    def _on_pool_mousewheel(self, event):
+        hovered_widget = self.root.winfo_containing(self.root.winfo_pointerx(), self.root.winfo_pointery())
+        if not self._is_pool_widget(hovered_widget):
+            return None
+
+        scroll_units = normalize_mousewheel_delta(event)
+        if not scroll_units:
+            return None
+
+        if not should_scroll_pool(self.pool_canvas.bbox("all"), self.pool_canvas.winfo_height()):
+            return "break"
+
+        self.pool_canvas.yview_scroll(scroll_units, "units")
+        return "break"
 
     def _toggle_theme(self) -> None:
         self.theme_mode = "dark" if self.theme_mode == "light" else "light"

@@ -11,3 +11,5 @@ This is the main implementation summary for the current app, including:
 - code structure
 - packaging notes
 - extension guidance for future changes
+- GitHub/open-source repository cleanup status
+- standalone release packaging notes
